@@ -11,9 +11,9 @@
     <StartupObject>QuizHelper.Program</StartupObject>
     <!-- Single source of truth for the app version.
          scripts/build_release.ps1 reads this, and the UI badge shows it at runtime. -->
-    <Version>2.0.7</Version>
+    <Version>2.0.8</Version>
     <!-- AI판(그깽족보 AI)의 버전. scripts/build_release_ai.ps1 이 읽는다. -->
-    <AiVersion>1.0.1</AiVersion>
+    <AiVersion>1.0.2</AiVersion>
   </PropertyGroup>
 
   <!-- AI판: dotnet publish -p:Edition=AI
