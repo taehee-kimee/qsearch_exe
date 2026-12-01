@@ -147,7 +147,19 @@
                                MouseLeftButtonUp="AnswerText_Click"
                                ToolTip="클릭하면 복사됩니다"
                                Visibility="Collapsed"/>
-                    
+
+                    <!-- 오답 신고 버튼 (족보 매칭 답이 보일 때만) -->
+                    <TextBlock x:Name="ReportButton"
+                               Text="🚩 오답 신고"
+                               Foreground="#88FFFFFF"
+                               FontSize="11"
+                               TextAlignment="Center"
+                               Margin="0,6,0,0"
+                               Cursor="Hand"
+                               MouseLeftButtonUp="ReportButton_Click"
+                               ToolTip="답이 틀렸으면 눌러서 신고하세요"
+                               Visibility="Collapsed"/>
+
                     <!-- Alternative Candidates Area -->
                     <Border x:Name="AlternativesBorder"
                             Background="#11FFFFFF"

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -8,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using QuizHelper.Models;
 using QuizHelper.Services;
 using QuizHelper.Windows;
 
@@ -27,6 +29,8 @@ namespace QuizHelper
         private bool _isScanning;
         private string _lastOcrText = string.Empty;
         private bool _isMinimizedMode; // 스캔 중 최소화 UI 모드
+        private MatchResult? _currentMatch;           // 지금 화면에 보이는 족보 매칭 답 (신고용)
+        private readonly HashSet<string> _reported = new(); // 이번 실행에서 이미 신고한 문제
 
         // 창 기반 캡처를 위한 필드
         private IntPtr _targetWindowHandle = IntPtr.Zero;
@@ -273,9 +277,48 @@ namespace QuizHelper
             AnswerText.Visibility = Visibility.Collapsed;
             AlternativesBorder.Visibility = Visibility.Collapsed;
             AlternativesList.ItemsSource = null;
+            if (ReportButton != null) ReportButton.Visibility = Visibility.Collapsed;
+            _currentMatch = null;
 #if AI_EDITION
             AiHide();
 #endif
+        }
+
+        /// <summary>족보 매칭 답이 보일 때 '오답 신고' 버튼을 띄운다 (이미 신고한 문제면 '신고됨' 상태).</summary>
+        private void ShowReportButton(MatchResult match)
+        {
+            _currentMatch = match;
+            string key = (match.Question ?? "") + "|" + (match.Answer ?? "");
+            bool already = _reported.Contains(key);
+            ReportButton.Text = already ? "✓ 신고됨" : "🚩 오답 신고";
+            ReportButton.Foreground = new System.Windows.Media.SolidColorBrush(
+                already ? System.Windows.Media.Color.FromRgb(0x4C, 0xD9, 0x64)
+                        : System.Windows.Media.Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+            ReportButton.Visibility = Visibility.Visible;
+        }
+
+        /// <summary>신고 버튼 클릭: 지금 보이는 틀린 답을 /api/report로 신고한다.</summary>
+        private async void ReportButton_Click(object sender, MouseButtonEventArgs e)
+        {
+            var m = _currentMatch;
+            if (m == null) return;
+            string key = (m.Question ?? "") + "|" + (m.Answer ?? "");
+            if (_reported.Contains(key)) return;
+
+            ReportButton.Text = "신고 중…";
+            string cat = _csvDataService.CurrentCategory ?? m.Category ?? "";
+            bool ok = await ReportSync.SendAsync(cat, m.Question, m.Answer);
+            if (ok)
+            {
+                _reported.Add(key);
+                ReportButton.Text = "✓ 신고됨";
+                ReportButton.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x4C, 0xD9, 0x64));
+            }
+            else
+            {
+                ReportButton.Text = "🚩 신고 실패 · 다시";
+            }
         }
 
         private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -540,7 +583,8 @@ namespace QuizHelper
                     
                     AnswerText.Text = $"✓ {bestMatch.Answer}";
                     AnswerText.Visibility = Visibility.Visible;
-                    
+                    ShowReportButton(bestMatch);
+
                     // kkong 카테고리일 때 정답 자동 복사
                     if (_csvDataService.CurrentCategory?.Equals("kkong", StringComparison.OrdinalIgnoreCase) == true)
                     {
