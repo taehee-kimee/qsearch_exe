@@ -1545,8 +1545,23 @@ namespace QuizHelper.Services
         /// </summary>
         private static List<string> ExtractChoices(string text)
         {
+            // 보정 ⑴ — 보기 번호(1. 2. 3. 4.) 마커가 모두 또렷하면 번호순으로 재조립한다.
+            // OCR이 세로 칸을 "1.기름 3.설탕 2.소금 4.식초"처럼 어긋나게 읽어도 번호 기준으로 복원.
+            var parsed = OcrPostproc.ParseOptions(text);
+            if (parsed.Options != null)
+            {
+                var ordered = new List<string>();
+                foreach (var opt in parsed.Options)
+                {
+                    var o = (opt ?? string.Empty).Trim();
+                    if (o.Length >= 2) ordered.Add(o);
+                }
+                if (ordered.Count >= 2) return ordered; // 1~4 복원 성공
+            }
+
+            // 폴백: 1~4가 모두 또렷하지 않으면 기존 정규식 유지(회귀 방지).
             var choices = new List<string>();
-            
+
             // Pattern: 1. xxx 2. xxx 3. xxx 4. xxx 또는 1.xxx 2.xxx
             var pattern = @"[1-4]\s*[.\.]\s*([^\d]{2,30})(?=[1-4]\s*[.\.]|$)";
             var matches = System.Text.RegularExpressions.Regex.Matches(text, pattern);
@@ -1849,6 +1864,12 @@ namespace QuizHelper.Services
         {
             if (string.IsNullOrEmpty(text))
                 return string.Empty;
+
+            // Step 0: 보정 ⑵ — 한자를 "삭제" 대신 "한글 읽기"로 치환한다.
+            // OCR 텍스트와 족보(CSV) 질문 양쪽이 이 함수를 거치므로, 서로 다른 한자 질문이
+            // 같은 키로 충돌("廣州의 독음은?" vs "乖愎의 독음은?")하던 문제를 분리한다.
+            // 사전(1583자)에 없는 한자는 원형 유지 → 아래 Step 2의 \w가 그대로 보존한다.
+            text = OcrPostproc.HanjaToReading(text);
 
             // Step 1: Fix common OCR misrecognitions
             var result = text
