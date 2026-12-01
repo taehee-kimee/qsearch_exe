@@ -315,8 +315,22 @@ def fetch_remote(state, apply):
     # 보낸 순서대로 처리해야 '보냄 → 지움(취소) → 다시 모음'이 올바르게 반영된다 (파일 이름 = 날짜/밀리초)
     new_blobs.sort(key=lambda b: b['pathname'])
     retracted = 0
-    for b in new_blobs:
-        status, rec = http_json(b['url'])
+
+    def fetch_one(b):
+        for _ in range(2):
+            status, rec = http_json(b['url'])
+            if status == 200:
+                break
+        return status, rec
+
+    # 한 건씩 차례로 받으면 며칠 치(수천 건)가 한 시간 가까이 걸린다 → 받기만 동시에, 처리는 보낸 순서대로
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        fetched = list(ex.map(fetch_one, new_blobs))
+    failed_fetch = sum(status != 200 for status, _ in fetched)
+    if failed_fetch:
+        log(f'공유 서버: 제출 {failed_fetch}건은 못 받아 다음 실행 때 다시 시도')
+    for b, (status, rec) in zip(new_blobs, fetched):
         if status != 200:
             continue
         source = str(rec.get('source', ''))[:32] or 'unknown'
