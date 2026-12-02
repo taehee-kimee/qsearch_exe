@@ -452,6 +452,35 @@ def similar_question(k1, k2, fuzzy=True):
     return jamo_ratio(k1, k2) >= SIMILAR_QUESTION_MIN
 
 
+def answer_variant(k1, k2):
+    """두 답(akey)이 같은 답을 다르게 읽은 것인가 ("송혜교"/"송예교", "피로 회복과 면역"/"피로 회복과 면역 유지").
+
+    숫자가 다르면 다른 답이다 ("2003년"/"2004년", "70"/"700").
+    """
+    if not k1 or not k2 or k1 == k2:
+        return k1 == k2 and bool(k1)
+    if re.sub(r'\D', '', k1) != re.sub(r'\D', '', k2):
+        return False
+    short, long_ = (k1, k2) if len(k1) <= len(k2) else (k2, k1)
+    if len(short) >= 2 and long_.startswith(short):
+        return True
+    return len(short) >= 2 and jamo_ratio(k1, k2) >= 75
+
+
+# 보기에 따라 정답이 달라지는 문제 ("다음 중 …아닌 것은?"). 같은 질문에 답이 여럿이어도 정상이라 기존 답을 지우지 않는다.
+CHOICE_DEPENDENT_RE = re.compile(r'다음\s*중|보기|아닌|않는|않은|틀린|틀리게|잘못|다른|먼\s*것|없는|옳은|옳지|맞는|맞지|바른|바르게|알맞|해당')
+# 게임 정답이 족보 답과 달랐던 수집 항목의 메모: "오답매칭(족보 답) 2026-11-13 21:31"
+MISMATCH_NOTE_RE = re.compile(r'오답매칭\((.*)\)')
+CORRECT_NEW_MIN = 0.6   # 게임 정답 쪽 Jev 확률이 이 이상이고
+CORRECT_OLD_MAX = 0.4   # 족보 답 쪽이 이 이하일 때만 족보 답을 바꾼다 (그 밖에는 사람이 검토)
+
+
+def mismatched_answer(item):
+    """수집 때 족보가 내놓았던(게임 정답과 달랐던) 답. 없으면 빈 문자열."""
+    m = MISMATCH_NOTE_RE.search(str(item.get('note', '')))
+    return m.group(1).strip() if m else ''
+
+
 def cut_after_question_mark(q):
     """물음표 뒤에 붙어 온 보기·되풀이 조각을 뗀다 ("…두 강은? . 대동강과임진강", "…학설은? 는학설은?").
 
@@ -529,8 +558,27 @@ def judge(item, bank, batch_keys):
     existing = bank.by_q.get(k_q, [])
     if any(akey(e) == k_a for e in existing):
         return ('skip', '이미 족보에 있음')
+    old = mismatched_answer(item)
     if existing:
+        # 같은 답을 조금 다르게(또는 잘려서) 읽은 것 → 새로 넣지 않는다 (깨진 중복이 쌓이던 원인)
+        if any(answer_variant(akey(e), k_a) for e in existing):
+            return ('skip', '이미 있는 답의 다른 읽기')
+        # 게임이 알려 준 정답이 족보 답과 다름 → 족보 답을 고칠 후보 (Jev 확인 뒤 main에서 결정)
+        target = next((e for e in existing if old and akey(e) == akey(old)), None)
+        if target:
+            return ('correct', k_q, target, q, fixed)
         return ('review', f'같은 질문의 족보 답이 다름: {existing[0]}')
+    if old and not hidden and akey(old) != k_a:
+        # 앱은 비슷한 질문으로 족보를 찾으므로, 화면에서 읽은 질문 글이 족보의 질문과 조금 다를 수 있다
+        fz = cat != 'ox_xo'
+        for other in bank.questions_by_answer.get(akey(old), []):
+            if other != k_q and similar_question(k_q, other, fz):
+                rows = bank.by_q.get(other, [])
+                if any(akey(e) == k_a or answer_variant(akey(e), k_a) for e in rows):
+                    return ('skip', '이미 족보에 있음')
+                target = next((e for e in rows if akey(e) == akey(old)), None)
+                if target:
+                    return ('correct', other, target, q, fixed)
     if (k_q, k_a) in batch_keys:
         return ('skip', '이번 묶음에서 중복')
     fuzzy = cat != 'ox_xo'   # OX는 답이 O/X뿐이라 비슷한 문장이 다른 문제일 수 있다 ("…5개" / "…9개")
@@ -614,6 +662,30 @@ def append_rows(path, rows):
     raw += b''.join(f'{q}\t{a}{COLLECT_TAG}'.encode('utf-8') + nl for q, a in rows)
     with open(path, 'wb') as f:
         f.write(raw)
+
+
+def replace_answers(path, repl):
+    """족보의 틀린 답을 고친다. repl: [(질문 qkey, 옛 답 akey, 새 답)] → 고친 줄 수"""
+    if not repl:
+        return 0
+    table = {(k, old): new for k, old, new in repl}
+    raw = open(path, 'rb').read()
+    nl = b'\r\n' if b'\r\n' in raw else b'\n'
+    lines = raw.decode('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8').split(nl.decode())
+    changed = 0
+    for i, line in enumerate(lines):
+        if '\t' not in line:
+            continue
+        q, a = line.split('\t')[:2]
+        new = table.get((qkey(q), akey(a)))
+        if new:
+            lines[i] = f'{q}\t{new}{COLLECT_TAG}'
+            changed += 1
+    if changed:
+        bom = b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b''
+        with open(path, 'wb') as f:
+            f.write(bom + nl.decode().join(lines).encode('utf-8'))
+    return changed
 
 
 def sync_web():
@@ -948,6 +1020,8 @@ def main():
     today = dt.date.today().isoformat()
 
     candidates = []  # 글자 점검은 통과한 항목 → 아래에서 '답이 문제와 맞는 짝인가'를 한 번 더 본다
+    corrections = []  # 게임 정답이 족보 답과 달랐던 항목 → 아래에서 Jev로 양쪽 답을 견줘 고칠지 정한다
+    replacements = {name: [] for name in CATEGORIES}
     for it in fresh:
         state_key = f"{it['cat']}|{qkey(it['q'])}|{akey(it['a'])}"
         verdict = judge(it, banks[it['cat']], batch_keys)
@@ -955,6 +1029,9 @@ def main():
             _, q, a, note = verdict
             candidates.append((it, state_key, q, a, note))
             batch_keys.add((qkey(q), qkey(a)))
+        elif verdict[0] == 'correct':
+            _, target_k, old_row, q, a = verdict
+            corrections.append((it, state_key, target_k, old_row, q, a))
         elif verdict[0] == 'review':
             reviews.append((it, verdict[1]))
             log(f"  ? [{it['cat']}] {it['q'][:50]} → {it['a']}  ({verdict[1]})")
@@ -963,7 +1040,33 @@ def main():
             done_keys.add(state_key)
 
     probs = answer_pair_check([(it['cat'], q, a) for it, _, q, a, _ in candidates])
-    for (it, state_key, q, a, note), p in zip(candidates, probs):
+
+    # 같은 문제가 한 묶음 안에 답만 다르게(한쪽은 깨져서) 두 번 들어오면 둘 다 합쳐지던 것 → 나은 쪽 하나만 남긴다
+    # (2026-12-02: 올라올라 '같은 질문·다른 답' 326묶음 중 127묶음이 이렇게 생긴 중복이었음)
+    dropped = set()
+    by_question = {}
+    for i, (it, _, q, a, _) in enumerate(candidates):
+        by_question.setdefault((it['cat'], qkey(q)), []).append(i)
+    for idxs in by_question.values():
+        for n, i in enumerate(idxs):
+            for j in idxs[n + 1:]:
+                if i in dropped or j in dropped or not answer_variant(qkey(candidates[i][3]), qkey(candidates[j][3])):
+                    continue
+                pi = probs[i][0] if probs[i] is not None else 0.5
+                pj = probs[j][0] if probs[j] is not None else 0.5
+                if abs(pi - pj) >= 0.15:
+                    lose = j if pi > pj else i
+                else:   # Jev가 못 가리면 덜 잘린 쪽
+                    lose = j if len(qkey(candidates[i][3])) >= len(qkey(candidates[j][3])) else i
+                dropped.add(lose)
+    for i in sorted(dropped):
+        it, state_key, q, a, _ = candidates[i]
+        log(f"  - [{it['cat']}] {q[:50]} → {a}  (같은 문제의 다른 읽기가 이번 묶음에 있음)")
+        done_keys.add(state_key)
+
+    for i, ((it, state_key, q, a, note), p) in enumerate(zip(candidates, probs)):
+        if i in dropped:
+            continue
         if p is not None and min(p) < ANSWER_CHECK_MIN:
             why = (f'문제 글이 깨져 보임 (Jev {round(p[1] * 100)}%)' if p[1] < ANSWER_CHECK_MIN
                    else f'답이 문제와 안 맞아 보임 (Jev {round(p[0] * 100)}%)')
@@ -975,6 +1078,35 @@ def main():
             log(f"  + [{it['cat']}] {q[:50]} → {a}" + (f'  ({note})' if note else ''))
         done_keys.add(state_key)
 
+    # 게임 정답이 족보 답과 달랐던 항목: Jev에게 양쪽 답을 물어, 게임 정답이 뚜렷이 맞을 때만 족보 답을 바꾼다
+    if corrections:
+        new_probs = answer_pair_check([(it['cat'], q, a) for it, _, _, _, q, a in corrections])
+        old_probs = answer_pair_check([(it['cat'], q, answer_core(old_row)) for it, _, _, old_row, q, _ in corrections])
+        seen_fix = set()
+        for (it, state_key, target_k, old_row, q, a), pn, po in zip(corrections, new_probs, old_probs):
+            cat, old = it['cat'], answer_core(old_row)
+            done_keys.add(state_key)
+            if (cat, target_k, qkey(a)) in seen_fix:
+                continue
+            seen_fix.add((cat, target_k, qkey(a)))
+            pct = lambda p: '?' if p is None else f'{round(p[0] * 100)}%'
+            if cat != 'ox_xo' and CHOICE_DEPENDENT_RE.search(q):
+                # 보기에 따라 답이 달라지는 문제: 족보 답은 그대로 두고 게임 정답을 한 줄 더 둔다
+                if pn is not None and min(pn) < ANSWER_CHECK_MIN:
+                    reviews.append((it, f'게임 정답이 족보와 다름: 족보 {old} / 게임 {a} (Jev {pct(pn)})'))
+                    log(f"  ? [{cat}] {q[:50]} → {a}  (족보 답 {old}와 다르고 Jev {pct(pn)})")
+                else:
+                    to_merge[cat].append((q, a))
+                    merged_entries.append({'date': today, 'cat': cat, 'q': q, 'a': a, 'src': it['src'], 'note': f'보기에 따라 답이 다른 문제 (족보 답 {old}도 유지)'})
+                    log(f"  + [{cat}] {q[:50]} → {a}  (족보 답 {old}도 유지)")
+            elif pn is not None and po is not None and pn[0] >= CORRECT_NEW_MIN and po[0] <= CORRECT_OLD_MAX:
+                replacements[cat].append((target_k, akey(old_row), a))
+                merged_entries.append({'date': today, 'cat': cat, 'q': q, 'a': a, 'src': it['src'], 'note': f'정정 {old}→{a}'})
+                log(f"  ✎ [{cat}] {q[:50]}: {old} → {a}  (Jev 게임 정답 {pct(pn)}, 족보 답 {pct(po)})")
+            else:
+                reviews.append((it, f'게임 정답이 족보와 다름: 족보 {old} (Jev {pct(po)}) / 게임 {a} (Jev {pct(pn)})'))
+                log(f"  ? [{cat}] {q[:50]} → {a}  (족보 답 {old}와 다름, Jev {pct(pn)} / {pct(po)})")
+
     # 1명만 보낸 채 오래 기다린 공유 항목은 검토로
     for it in remote_stale:
         state_key = f"{it['cat']}|{qkey(it['q'])}|{akey(it['a'])}"
@@ -985,7 +1117,8 @@ def main():
         done_keys.add(state_key)
 
     merged_total = sum(len(v) for v in to_merge.values())
-    log(f'합칠 항목 {merged_total}개, 검토 필요 {len(reviews)}개')
+    corrected_total = sum(len(v) for v in replacements.values())
+    log(f'합칠 항목 {merged_total}개, 족보 답 정정 {corrected_total}개, 검토 필요 {len(reviews)}개')
 
     if not apply:
         log('미리보기라서 파일은 바꾸지 않았습니다. 반영하려면 --apply 또는 --push')
@@ -1011,15 +1144,21 @@ def main():
     review_count = len(read_review_file()) + len(state.get('review_queue') or [])
     status_changed = write_web_status(state, remote_pending, review_count)
 
-    if merged_total:
+    if merged_total or corrected_total:
         for name, rows in to_merge.items():
             if rows:
                 append_rows(banks[name].path, rows)
+        for name, repl in replacements.items():
+            replace_answers(banks[name].path, repl)
         total = sync_web()
         log(f'웹 족보 동기화 완료: 총 {total:,}문제')
 
         summary = ', '.join(f'{n} +{len(r)}' for n, r in to_merge.items() if r)
         message = f'data: 수집 문제 {merged_total}개 자동 병합 ({summary})'
+        if corrected_total:
+            fixes = ', '.join(f'{n} {len(r)}' for n, r in replacements.items() if r)
+            message = (f'data: 수집 문제 {merged_total}개 자동 병합 ({summary}), 게임 정답으로 족보 답 {corrected_total}개 정정 ({fixes})'
+                       if merged_total else f'data: 게임 정답으로 족보 답 {corrected_total}개 정정 ({fixes})')
         d = commit_and_push(DESKTOP_REPO, ['QuizHelper/data'], message, args.push)
         w = commit_and_push(WEB_REPO, ['categories', 'metadata.json', WEB_STATUS_NAME], message, args.push)
         log(f'커밋: 설치형 {"O" if d else "-"}, 웹 {"O" if w else "-"}' + (' (푸시 완료, 웹 사이트 곧 반영)' if args.push else ' (푸시 안 함)'))
@@ -1038,8 +1177,10 @@ def main():
             shutil.move(path, os.path.join(IMPORTED_DIR, os.path.basename(path)))
 
     # 끝났다는 알림 (새 항목이 있었을 때, 또는 --notify-always)
-    if merged_total or reviews:
+    if merged_total or corrected_total or reviews:
         lines = []
+        if corrected_total:
+            lines.append(f'게임 정답으로 족보 답 {corrected_total}개 정정')
         if merged_total:
             added = ', '.join(f'{CATEGORY_LABELS[n]} +{len(r)}' for n, r in to_merge.items() if r)
             where = '웹 사이트에 반영됨' if args.push else '아직 GitHub에 안 올림'
