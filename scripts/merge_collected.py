@@ -471,6 +471,8 @@ def answer_variant(k1, k2):
 CHOICE_DEPENDENT_RE = re.compile(r'다음\s*중|보기|아닌|않는|않은|틀린|틀리게|잘못|다른|먼\s*것|없는|옳은|옳지|맞는|맞지|바른|바르게|알맞|해당')
 # 게임 정답이 족보 답과 달랐던 수집 항목의 메모: "오답매칭(족보 답) 2026-11-13 21:31"
 MISMATCH_NOTE_RE = re.compile(r'오답매칭\((.*)\)')
+SHORT_ANSWER_NOTE = '짧은 답'
+SHORT_ANSWER_MIN = 0.8   # 두 글자 이하 새 답은 Jev 확률이 이 이상일 때만 합친다
 CORRECT_NEW_MIN = 0.6   # 게임 정답 쪽 Jev 확률이 이 이상이고
 CORRECT_OLD_MAX = 0.4   # 족보 답 쪽이 이 이하일 때만 족보 답을 바꾼다 (그 밖에는 사람이 검토)
 
@@ -568,27 +570,22 @@ def judge(item, bank, batch_keys):
         if target:
             return ('correct', k_q, target, q, fixed)
         return ('review', f'같은 질문의 족보 답이 다름: {existing[0]}')
-    if old and not hidden and akey(old) != k_a:
-        # 앱은 비슷한 질문으로 족보를 찾으므로, 화면에서 읽은 질문 글이 족보의 질문과 조금 다를 수 있다
-        fz = cat != 'ox_xo'
-        for other in bank.questions_by_answer.get(akey(old), []):
-            if other != k_q and similar_question(k_q, other, fz):
-                rows = bank.by_q.get(other, [])
-                if any(akey(e) == k_a or answer_variant(akey(e), k_a) for e in rows):
-                    return ('skip', '이미 족보에 있음')
-                target = next((e for e in rows if akey(e) == akey(old)), None)
-                if target:
-                    return ('correct', other, target, q, fixed)
+    # 질문 글이 족보와 '비슷하기만' 한 경우는 고칠 대상이 아니다. 앱이 비슷한 질문으로 족보를 찾기 때문에
+    # '오답매칭'의 대부분은 형제 문제("'car'의 뜻은?" ↔ "'rare'의 뜻은?", 상승장 ↔ 하락장)에 걸린 것이고,
+    # 족보의 그 줄은 제 문제에 대해서는 맞는 답이다 (2026-12-02 대기 116건 확인: 비슷한 질문으로 찾은 26건이 전부 이런 경우).
+    # → 아래에서 새 문제로 합친다.
     if (k_q, k_a) in batch_keys:
         return ('skip', '이번 묶음에서 중복')
     fuzzy = cat != 'ox_xo'   # OX는 답이 O/X뿐이라 비슷한 문장이 다른 문제일 수 있다 ("…5개" / "…9개")
     if not hidden and (any(similar_question(k_q, other, fuzzy) for other in bank.questions_by_answer.get(k_a, []))
                        or any(ak == k_a and similar_question(k_q, qk, fuzzy) for qk, ak in batch_keys)):
         return ('skip', '비슷한 문제가 이미 있음')
-    if len(qkey(fixed)) <= 2 and qkey(fixed) not in bank.answers and cat != 'ox_xo':
-        return ('review', '두 글자 이하 새 답 (OCR 오인식 확인 필요)')
-
     note = f'자동교정 {core}→{fixed}' if corrected else ''
+    if len(qkey(fixed)) <= 2 and qkey(fixed) not in bank.answers and cat != 'ox_xo':
+        # 짧은 답은 잘못 읽힌 것("뱅", "는")이 많다. 예전엔 전부 검토로 보냈는데 "금", "XY", "22" 같은 멀쩡한 답까지
+        # 쌓여서(대기 107건), 이제 Jev가 뚜렷이 맞다고 할 때만 합친다 (main에서 SHORT_ANSWER_MIN 확인)
+        note = SHORT_ANSWER_NOTE
+
     return ('merge', q, fixed, note)
 
 
@@ -1067,7 +1064,11 @@ def main():
     for i, ((it, state_key, q, a, note), p) in enumerate(zip(candidates, probs)):
         if i in dropped:
             continue
-        if p is not None and min(p) < ANSWER_CHECK_MIN:
+        if note == SHORT_ANSWER_NOTE and (p is None or p[0] < SHORT_ANSWER_MIN):
+            why = '두 글자 이하 새 답 (OCR 오인식 확인 필요' + ('' if p is None else f', Jev {round(p[0] * 100)}%') + ')'
+            reviews.append((it, why))
+            log(f"  ? [{it['cat']}] {q[:50]} → {a}  ({why})")
+        elif p is not None and min(p) < ANSWER_CHECK_MIN:
             why = (f'문제 글이 깨져 보임 (Jev {round(p[1] * 100)}%)' if p[1] < ANSWER_CHECK_MIN
                    else f'답이 문제와 안 맞아 보임 (Jev {round(p[0] * 100)}%)')
             reviews.append((it, why))
@@ -1090,16 +1091,17 @@ def main():
                 continue
             seen_fix.add((cat, target_k, qkey(a)))
             pct = lambda p: '?' if p is None else f'{round(p[0] * 100)}%'
-            if cat != 'ox_xo' and CHOICE_DEPENDENT_RE.search(q):
-                # 보기에 따라 답이 달라지는 문제: 족보 답은 그대로 두고 게임 정답을 한 줄 더 둔다
-                if pn is not None and min(pn) < ANSWER_CHECK_MIN:
+            clear_fix = pn is not None and po is not None and pn[0] >= CORRECT_NEW_MIN and po[0] <= CORRECT_OLD_MAX
+            if cat != 'ox_xo' and CHOICE_DEPENDENT_RE.search(q) and not clear_fix:
+                # 보기에 따라 답이 달라지는 문제: 족보 답은 그대로 두고 게임 정답을 한 줄 더 둔다 (게임 정답이 그럴듯할 때만)
+                if pn is None or pn[0] < CORRECT_NEW_MIN or min(pn) < ANSWER_CHECK_MIN:
                     reviews.append((it, f'게임 정답이 족보와 다름: 족보 {old} / 게임 {a} (Jev {pct(pn)})'))
                     log(f"  ? [{cat}] {q[:50]} → {a}  (족보 답 {old}와 다르고 Jev {pct(pn)})")
                 else:
                     to_merge[cat].append((q, a))
                     merged_entries.append({'date': today, 'cat': cat, 'q': q, 'a': a, 'src': it['src'], 'note': f'보기에 따라 답이 다른 문제 (족보 답 {old}도 유지)'})
                     log(f"  + [{cat}] {q[:50]} → {a}  (족보 답 {old}도 유지)")
-            elif pn is not None and po is not None and pn[0] >= CORRECT_NEW_MIN and po[0] <= CORRECT_OLD_MAX:
+            elif clear_fix:
                 replacements[cat].append((target_k, akey(old_row), a))
                 merged_entries.append({'date': today, 'cat': cat, 'q': q, 'a': a, 'src': it['src'], 'note': f'정정 {old}→{a}'})
                 log(f"  ✎ [{cat}] {q[:50]}: {old} → {a}  (Jev 게임 정답 {pct(pn)}, 족보 답 {pct(po)})")
