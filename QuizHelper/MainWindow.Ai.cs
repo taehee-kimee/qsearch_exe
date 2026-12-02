@@ -16,8 +16,9 @@ using QuizHelper.Windows;
 namespace QuizHelper
 {
     /// <summary>
-    /// 그깽족보 AI판: 족보에 없는 문제를 AI에게 물어 '🤖 AI 추정' 칸에 보여준다.
-    /// 이 파일은 AI판 빌드(-p:Edition=AI)에만 들어간다. 일반판에는 코드가 아예 없다.
+    /// 족보에 없는 문제를 AI에게 물어 '🤖 AI 추정' 칸에 보여준다.
+    /// 일반판(AI_BYOK): 사용자가 넣은 자기 API 키로 직접 묻는다. 키를 안 넣으면 꺼져 있다.
+    /// AI판(-p:Edition=AI): 우리 서버에 비밀번호로 묻는다.
     /// 흐름·기준값은 웹 족보(js/app.js askAi / askAiVision)와 같다.
     /// </summary>
     public partial class MainWindow
@@ -62,8 +63,9 @@ namespace QuizHelper
 
         private void InitAi()
         {
+#if !AI_BYOK
             Title = "그깽족보 AI";
-            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiScanIntervalMs);
+#endif
             AiAskService.LoadSettings();
 
             // 헤더의 "🤖 AI 꺼짐/켜짐"
@@ -75,6 +77,9 @@ namespace QuizHelper
                 Cursor = Cursors.Hand
             };
             _aiToggle.MouseLeftButtonDown += AiToggle_MouseLeftButtonDown;
+#if AI_BYOK
+            _aiToggle.MouseRightButtonUp += AiToggle_MouseRightButtonUp;
+#endif
             ((Panel)VersionBadge.Parent).Children.Add(_aiToggle);
             UpdateAiToggle();
 
@@ -112,11 +117,51 @@ namespace QuizHelper
         private void UpdateAiToggle()
         {
             _aiToggle.Text = AiAskService.On ? "🤖 AI 켜짐" : "🤖 AI 꺼짐";
+#if AI_BYOK
+            // 일반판: AI를 켠 사람만 1초마다 본다 (문제를 빨리 알아채려고). 꺼 두면 예전 일반판과 같은 2초.
+            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiAskService.On ? AiScanIntervalMs : ScanIntervalMs);
+#else
+            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiScanIntervalMs);
+#endif
             _aiToggle.Foreground = AiAskService.On ? AiPurple : new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
             _aiToggle.ToolTip = AiAskService.On
                 ? "족보에 없는 문제를 AI가 추정해요. 클릭: 끄기"
-                : "클릭: AI 켜기 (비밀번호 필요)";
+                : AiKeyWord == "API 키" ? "클릭: AI 켜기 (내 Claude API 키 필요)" : "클릭: AI 켜기 (비밀번호 필요)";
+#if AI_BYOK
+            _aiToggle.ToolTip += (AiAskService.JevKey.Length > 0 ? "\nJev + Claude 사용 중" : "\nClaude만 사용 중 (Jev 키는 선택)")
+                + "\n오른쪽 클릭: API 키 바꾸기";
+#endif
         }
+
+#if AI_BYOK
+        private const string AiKeyWord = "API 키";
+
+        /// <summary>오른쪽 클릭: 키를 새로 넣는다 (키를 다시 발급했거나 다른 키로 바꿀 때)</summary>
+        private void AiToggle_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            var dialog = new AiPasswordWindow(AiAskService.Pass, AiAskService.JevKey) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                AiCancel();
+                AiAskService.SaveSettings(true, dialog.Password);
+                AiAskService.SaveJevKey(dialog.JevKey);
+                UpdateAiToggle();
+            }
+        }
+#else
+        private const string AiKeyWord = "비밀번호";
+#endif
+
+        /// <summary>AI가 답하지 못했을 때 칸에 띄울 말</summary>
+        private static string AiErrorText(string error) =>
+            error == "rate-limited" ? (AiKeyWord == "API 키"
+                    ? "API 사용 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요."
+                    : "잠깐 너무 많이 물어봤어요. 1분 뒤 다시 시도해 주세요.")
+            : error == "no-credit" ? "API 크레딧이 떨어졌어요. Claude Console에서 충전해 주세요."
+            : error == "forbidden" ? "이 API 키로는 쓸 수 없는 모델이에요. 키 권한을 확인해 주세요."
+            : error.StartsWith("network") ? "AI 서버에 연결하지 못했어요."
+            : "AI가 답하지 못했어요.";
 
         private void AiToggle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
@@ -134,7 +179,12 @@ namespace QuizHelper
             {
                 var dialog = new AiPasswordWindow { Owner = this };
                 if (dialog.ShowDialog() == true)
+                {
                     AiAskService.SaveSettings(true, dialog.Password);
+#if AI_BYOK
+                    AiAskService.SaveJevKey(dialog.JevKey);
+#endif
+                }
             }
             UpdateAiToggle();
         }
@@ -147,7 +197,8 @@ namespace QuizHelper
             _aiHeaderText.Text = view.Header;
             _aiQuestionText.Text = TruncateText(view.Question, 150);
             _aiQuestionText.Visibility = string.IsNullOrWhiteSpace(view.Question) ? Visibility.Collapsed : Visibility.Visible;
-            string note = string.Join(Environment.NewLine, new[] { _aiContextNote, view.Note }.Where(n => !string.IsNullOrWhiteSpace(n)));
+            string jevNote = AiAskService.JevRejected ? "⚠️ Jev 키가 맞지 않아 Claude만 쓰고 있어요. (🤖 오른쪽 클릭 → 키 바꾸기)" : string.Empty;
+            string note = string.Join(Environment.NewLine, new[] { _aiContextNote, view.Note, jevNote }.Where(n => !string.IsNullOrWhiteSpace(n)));
             _aiNoteText.Text = note;
             _aiNoteText.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -346,7 +397,9 @@ namespace QuizHelper
             AiAskService.SaveSettings(false, string.Empty);
             UpdateAiToggle();
             AiCancel();
-            ResultText.Text = "AI 비밀번호가 바뀌었어요.\n🤖 AI 버튼을 눌러 다시 켜 주세요.";
+            ResultText.Text = AiKeyWord == "API 키"
+                ? "API 키가 더 이상 맞지 않아요.\n🤖 AI 버튼을 눌러 키를 다시 넣어 주세요."
+                : "AI 비밀번호가 바뀌었어요.\n🤖 AI 버튼을 눌러 다시 켜 주세요.";
             ResultText.Visibility = Visibility.Visible;
         }
 
@@ -401,12 +454,7 @@ namespace QuizHelper
                 if (!reply.Success)
                 {
                     if (reply.Error == "bad-password") { AiHandleBadPassword(); return; }
-                    AiRender(new AiView
-                    {
-                        Pending = reply.Error == "rate-limited" ? "잠깐 너무 많이 물어봤어요. 1분 뒤 다시 시도해 주세요."
-                            : reply.Error.StartsWith("network") ? "AI 서버에 연결하지 못했어요."
-                            : "AI가 답하지 못했어요."
-                    });
+                    AiRender(new AiView { Pending = AiErrorText(reply.Error) });
                     return;
                 }
 
@@ -599,7 +647,7 @@ namespace QuizHelper
                 }
                 if (!reply.Success)
                 {
-                    AiRender(new AiView { Pending = reply.Error.StartsWith("network") ? "AI 서버에 연결하지 못했어요." : "AI가 답하지 못했어요." });
+                    AiRender(new AiView { Pending = AiErrorText(reply.Error) });
                     return;
                 }
 
@@ -661,10 +709,29 @@ namespace QuizHelper.Windows
 
         public string Password { get; private set; } = string.Empty;
 
+#if AI_BYOK
+        private PasswordBox _jevBox = null!;
+
+        /// <summary>TypeSafe(Jev) 키. 비워 두면 Claude만 쓴다.</summary>
+        public string JevKey { get; private set; } = string.Empty;
+
+        /// <summary>키를 바꿀 때: 지금 저장된 키를 채워서 연다 (가려진 채로)</summary>
+        public AiPasswordWindow(string currentKey, string currentJevKey) : this()
+        {
+            _box.Password = currentKey ?? string.Empty;
+            _jevBox.Password = currentJevKey ?? string.Empty;
+        }
+#endif
+
         public AiPasswordWindow()
         {
+#if AI_BYOK
+            Title = "Claude API 키";
+            Width = 360;
+#else
             Title = "AI 비밀번호";
             Width = 300;
+#endif
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -677,9 +744,30 @@ namespace QuizHelper.Windows
             var title = new TextBlock { Text = "🤖 AI 켜기", Foreground = Brushes.White, FontSize = 15, FontWeight = FontWeights.SemiBold };
             var guide = new TextBlock
             {
+#if AI_BYOK
+                Text = "내 API 키를 붙여 넣으세요.\n키는 이 PC에만 암호화해 저장하고, 키를 만든 곳(Anthropic·TypeSafe) 말고는 어디로도 보내지 않아요. AI 요금은 키의 계정에서 나가요.",
+                TextWrapping = TextWrapping.Wrap,
+#else
                 Text = "비밀번호를 입력하세요.",
+#endif
                 Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)), FontSize = 12, Margin = new Thickness(0, 8, 0, 8)
             };
+#if AI_BYOK
+            var link = new TextBlock
+            {
+                Text = "🔑 키 만들기: platform.claude.com/settings/keys", FontSize = 11, Cursor = Cursors.Hand,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xA7, 0xFF)), Margin = new Thickness(0, 0, 0, 8)
+            };
+            link.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://platform.claude.com/settings/keys") { UseShellExecute = true });
+                }
+                catch { /* 브라우저를 못 열어도 무시 */ }
+            };
+#endif
             _box = new PasswordBox
             {
                 FontSize = 14, Padding = new Thickness(6, 4, 6, 4),
@@ -687,6 +775,37 @@ namespace QuizHelper.Windows
                 BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)), CaretBrush = Brushes.White
             };
             _box.KeyDown += (s, e) => { if (e.Key == Key.Enter) _ = SubmitAsync(); };
+#if AI_BYOK
+            var keyLabel = new TextBlock { Text = "Claude API 키 (필수)", Foreground = Brushes.White, FontSize = 11, Margin = new Thickness(0, 0, 0, 4) };
+            var jevLabel = new TextBlock { Text = "Jev 키 (선택)", Foreground = Brushes.White, FontSize = 11, Margin = new Thickness(0, 12, 0, 2) };
+            var jevGuide = new TextBlock
+            {
+                Text = "TypeSafe 키를 넣으면 OX·보기 문제는 Jev가 먼저 답해요. 더 빠르고(약 0.3초) 거의 무료이고, 확신 %가 같이 나와요. 비워 두면 Claude만 써요.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)), FontSize = 11, Margin = new Thickness(0, 0, 0, 4)
+            };
+            var jevLink = new TextBlock
+            {
+                Text = "🔑 Jev 키 만들기: typesafe.ai", FontSize = 11, Cursor = Cursors.Hand,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xA7, 0xFF)), Margin = new Thickness(0, 0, 0, 6)
+            };
+            jevLink.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://typesafe.ai") { UseShellExecute = true });
+                }
+                catch { /* 브라우저를 못 열어도 무시 */ }
+            };
+            _jevBox = new PasswordBox
+            {
+                FontSize = 14, Padding = new Thickness(6, 4, 6, 4),
+                Background = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x2D)), Foreground = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)), CaretBrush = Brushes.White
+            };
+            _jevBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) _ = SubmitAsync(); };
+#endif
             _message = new TextBlock
             {
                 Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x80)), FontSize = 11,
@@ -705,7 +824,17 @@ namespace QuizHelper.Windows
             var stack = new StackPanel { Margin = new Thickness(16) };
             stack.Children.Add(title);
             stack.Children.Add(guide);
+#if AI_BYOK
+            stack.Children.Add(link);
+            stack.Children.Add(keyLabel);
+#endif
             stack.Children.Add(_box);
+#if AI_BYOK
+            stack.Children.Add(jevLabel);
+            stack.Children.Add(jevGuide);
+            stack.Children.Add(jevLink);
+            stack.Children.Add(_jevBox);
+#endif
             stack.Children.Add(_message);
             stack.Children.Add(buttons);
 
@@ -728,15 +857,40 @@ namespace QuizHelper.Windows
             _okButton.IsEnabled = false;
             _message.Text = "확인하는 중…";
             string error = await AiAskService.VerifyAsync(pass);
+#if AI_BYOK
+            // Claude 키가 맞으면 Jev 키(넣었을 때만)도 확인한다
+            string jev = _jevBox.Password.Trim();
+            if (error.Length == 0 && jev.Length > 0)
+            {
+                string jevError = await AiAskService.VerifyJevAsync(jev);
+                if (jevError.Length > 0)
+                {
+                    _message.Text = jevError == "bad-jev-key" ? "Jev 키가 맞지 않아요. 다시 확인하거나, 칸을 비우면 Claude만으로 쓸 수 있어요."
+                        : jevError.StartsWith("network") ? "TypeSafe 서버에 연결하지 못했어요. 인터넷을 확인해 주세요."
+                        : "Jev 키를 확인하지 못했어요. 잠시 뒤 다시 하거나 칸을 비워 주세요.";
+                    _okButton.IsEnabled = true;
+                    _jevBox.SelectAll();
+                    _jevBox.Focus();
+                    return;
+                }
+            }
+            JevKey = jev;
+#endif
             if (error.Length == 0)
             {
                 Password = pass;
                 DialogResult = true;
                 return;
             }
+#if AI_BYOK
+            _message.Text = error == "bad-password" || error == "forbidden" ? "키가 맞지 않아요. sk-ant- 로 시작하는 키 전체를 붙여 넣었는지 확인해 주세요."
+                : error == "rate-limited" ? "너무 여러 번 시도했어요. 잠시 뒤 다시 해 주세요."
+                : "Anthropic 서버에 연결하지 못했어요. 인터넷을 확인해 주세요.";
+#else
             _message.Text = error == "bad-password" ? "비밀번호가 달라요."
                 : error == "rate-limited" ? "너무 여러 번 시도했어요. 1분 뒤 다시 해 주세요."
                 : "서버에 연결하지 못했어요. 인터넷을 확인해 주세요.";
+#endif
             _okButton.IsEnabled = true;
             _box.SelectAll();
             _box.Focus();

@@ -52,6 +52,12 @@ if (-not $dllText.Contains("AiAskService")) {
     exit 1
 }
 
+# The password edition must never ship the standard app's own-key code (AI_BYOK).
+if ($dllText.Contains("AiByokBackend")) {
+    Write-Host "Own-key (standard app) code found in the AI build - aborting." -ForegroundColor Red
+    exit 1
+}
+
 # 3. Create Package with Velopack
 Write-Host "3. Creating Velopack release package..." -ForegroundColor Yellow
 

@@ -39,11 +39,16 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# The standard app must never ship the AI edition's code (that one is a separate app,
-# built by build_release_ai.ps1). Stop if it somehow got in.
-$dllText = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes("$projectDir\publish\QuizHelper.dll"))
-if ($dllText.Contains("AiAskService")) {
-    Write-Host "AI edition code found in the standard build - aborting." -ForegroundColor Red
+# Since v2.0.9 the standard app ships AI estimation that calls the AI with the user's OWN API key
+# (Services/AiByokBackend.cs). Make sure that code is in, and that the password edition's
+# server path (our /api/ask, built only by build_release_ai.ps1) is not.
+$dllBytes = [System.IO.File]::ReadAllBytes("$projectDir\publish\QuizHelper.dll")
+if (-not [System.Text.Encoding]::UTF8.GetString($dllBytes).Contains("AiByokBackend")) {
+    Write-Host "The standard build has no own-key AI code - aborting." -ForegroundColor Red
+    exit 1
+}
+if ([System.Text.Encoding]::Unicode.GetString($dllBytes).Contains("/api/ask")) {
+    Write-Host "Password-edition server code (/api/ask) found in the standard build - aborting." -ForegroundColor Red
     exit 1
 }
 
