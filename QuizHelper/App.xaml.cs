@@ -24,7 +24,15 @@ namespace QuizHelper
                 // AI판은 일반판과 다른 저장소에서 업데이트를 받는다 (일반판 사용자에게는 보이지 않음).
                 // 그 저장소에 다른 앱(일반판) 패키지가 섞여 있어도 AI판 패키지만 본다 — 안 거르면 버전 숫자가 더 큰
                 // 일반판 패키지를 '새 버전'으로 알고 AI판이 일반판으로 바뀌어 버린다 (2026-11-20 실제로 확인).
+#if AI_BYOK
+                // 내 키 판은 일반판과 같은 저장소(qplay_search)에 올린다 (2026-12-02 결정). 거기엔 일반판 패키지가 같이 있으므로
+                // 아래 필터로 내 키 판 패키지만 본다.
+                // 주의: 이미 깔려 있는 일반판은 필터가 없어서 그 저장소에서 버전 숫자가 가장 큰 패키지를 받는다
+                // → 내 키 판 버전(ByokVersion)은 항상 일반판 버전(Version)보다 작게 둘 것.
+                var source = new AiOnlySource(new Velopack.Sources.GithubSource("https://github.com/taehee-kimee/qplay_search", null, false));
+#else
                 var source = new AiOnlySource(new Velopack.Sources.GithubSource("https://github.com/taehee-kimee/qsearch_exe", null, false));
+#endif
 #else
                 var source = new Velopack.Sources.GithubSource("https://github.com/taehee-kimee/qplay_search", null, false);
 #endif
@@ -63,7 +71,11 @@ namespace QuizHelper
         /// <summary>업데이트 목록에서 AI판(패키지 ID QuizHelperAI) 패키지만 남기는 소스</summary>
         private sealed class AiOnlySource : Velopack.Sources.IUpdateSource
         {
+#if AI_BYOK
+            private const string PackageId = "QuizHelperAIKey"; // 내 키 판 (AI판 패키지로 '업데이트'되면 안 됨)
+#else
             private const string PackageId = "QuizHelperAI";
+#endif
             private readonly Velopack.Sources.IUpdateSource _inner;
 
             public AiOnlySource(Velopack.Sources.IUpdateSource inner) { _inner = inner; }

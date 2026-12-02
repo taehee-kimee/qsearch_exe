@@ -52,6 +52,12 @@ if (-not $dllText.Contains("AiAskService")) {
     exit 1
 }
 
+# The password edition must never ship the my-key edition's code (that one is built by build_release_byok.ps1).
+if ($dllText.Contains("AiByokBackend")) {
+    Write-Host "My-key edition code found in the AI build - aborting." -ForegroundColor Red
+    exit 1
+}
+
 # 3. Create Package with Velopack
 Write-Host "3. Creating Velopack release package..." -ForegroundColor Yellow
 

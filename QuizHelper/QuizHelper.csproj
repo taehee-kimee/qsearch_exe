@@ -14,6 +14,8 @@
     <Version>2.0.8</Version>
     <!-- AI판(그깽족보 AI)의 버전. scripts/build_release_ai.ps1 이 읽는다. -->
     <AiVersion>1.0.2</AiVersion>
+    <!-- 내 키 판(그깽족보 AI 내 키)의 버전. scripts/build_release_byok.ps1 이 읽는다. -->
+    <ByokVersion>1.0.0</ByokVersion>
   </PropertyGroup>
 
   <!-- AI판: dotnet publish -p:Edition=AI
@@ -23,6 +25,19 @@
     <Version>$(AiVersion)</Version>
     <Product>그깽족보 AI</Product>
   </PropertyGroup>
+
+  <!-- 내 키 판: dotnet publish -p:Edition=BYOK
+       AI판과 같은 화면·판단 규칙인데, 우리 서버(/api/ask) 대신 사용자가 넣은 자기 Claude API 키로 Claude를 직접 부른다.
+       비밀번호가 없고 요금은 키 주인이 낸다. 일반판·AI판 빌드에는 아무 영향이 없다. -->
+  <PropertyGroup Condition="'$(Edition)'=='BYOK'">
+    <DefineConstants>$(DefineConstants);AI_EDITION;AI_BYOK</DefineConstants>
+    <Version>$(ByokVersion)</Version>
+    <Product>그깽족보 AI 내 키</Product>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Edition)'=='BYOK'">
+    <PackageReference Include="Anthropic" Version="13.16.0" />
+  </ItemGroup>
 
   <!-- Release 빌드 최적화 설정 -->
   <PropertyGroup Condition="'$(Configuration)'=='Release'">
