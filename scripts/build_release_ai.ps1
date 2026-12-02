@@ -52,9 +52,9 @@ if (-not $dllText.Contains("AiAskService")) {
     exit 1
 }
 
-# The password edition must never ship the my-key edition's code (that one is built by build_release_byok.ps1).
+# The password edition must never ship the standard app's own-key code (AI_BYOK).
 if ($dllText.Contains("AiByokBackend")) {
-    Write-Host "My-key edition code found in the AI build - aborting." -ForegroundColor Red
+    Write-Host "Own-key (standard app) code found in the AI build - aborting." -ForegroundColor Red
     exit 1
 }
 

@@ -16,8 +16,9 @@ using QuizHelper.Windows;
 namespace QuizHelper
 {
     /// <summary>
-    /// 그깽족보 AI판: 족보에 없는 문제를 AI에게 물어 '🤖 AI 추정' 칸에 보여준다.
-    /// 이 파일은 AI판 빌드(-p:Edition=AI)에만 들어간다. 일반판에는 코드가 아예 없다.
+    /// 족보에 없는 문제를 AI에게 물어 '🤖 AI 추정' 칸에 보여준다.
+    /// 일반판(AI_BYOK): 사용자가 넣은 자기 API 키로 직접 묻는다. 키를 안 넣으면 꺼져 있다.
+    /// AI판(-p:Edition=AI): 우리 서버에 비밀번호로 묻는다.
     /// 흐름·기준값은 웹 족보(js/app.js askAi / askAiVision)와 같다.
     /// </summary>
     public partial class MainWindow
@@ -62,12 +63,9 @@ namespace QuizHelper
 
         private void InitAi()
         {
-#if AI_BYOK
-            Title = "그깽족보 AI (내 키)";
-#else
+#if !AI_BYOK
             Title = "그깽족보 AI";
 #endif
-            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiScanIntervalMs);
             AiAskService.LoadSettings();
 
             // 헤더의 "🤖 AI 꺼짐/켜짐"
@@ -119,6 +117,12 @@ namespace QuizHelper
         private void UpdateAiToggle()
         {
             _aiToggle.Text = AiAskService.On ? "🤖 AI 켜짐" : "🤖 AI 꺼짐";
+#if AI_BYOK
+            // 일반판: AI를 켠 사람만 1초마다 본다 (문제를 빨리 알아채려고). 꺼 두면 예전 일반판과 같은 2초.
+            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiAskService.On ? AiScanIntervalMs : ScanIntervalMs);
+#else
+            _scanTimer.Interval = TimeSpan.FromMilliseconds(AiScanIntervalMs);
+#endif
             _aiToggle.Foreground = AiAskService.On ? AiPurple : new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
             _aiToggle.ToolTip = AiAskService.On
                 ? "족보에 없는 문제를 AI가 추정해요. 클릭: 끄기"

@@ -14,7 +14,7 @@ using Anthropic.Models.Beta.Messages;
 namespace QuizHelper.Services
 {
     /// <summary>
-    /// 내 키 판: 우리 서버(/api/ask)를 거치지 않고, 사용자가 넣은 자기 Claude API 키로 Claude를 직접 부른다.
+    /// 일반판(내 키): 우리 서버(/api/ask)를 거치지 않고, 사용자가 넣은 자기 Claude API 키로 Claude를 직접 부른다.
     /// 키는 이 PC에만 있고(DPAPI 암호화) Anthropic 말고는 어디로도 보내지 않는다. 요금은 키 주인이 낸다.
     ///
     /// 프롬프트·모델·답 고르는 규칙은 서버(qplay_search/api/ask.js)의 askClaude / askClaudeVision 을 그대로 옮긴 것.

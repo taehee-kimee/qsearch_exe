@@ -6,10 +6,8 @@ bin/
 obj/
 publish/
 publish_ai/
-publish_byok/
 Releases/
 Releases_AI/
-Releases_BYOK/
 __pycache__/
 QuizHelper/Releases/
 temp_extract/

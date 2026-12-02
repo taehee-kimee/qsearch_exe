@@ -62,11 +62,14 @@ namespace QuizHelper.Services
     /// </summary>
     public static class AiAskService
     {
+#if !AI_BYOK
         public static string Endpoint { get; set; } = "https://qplay-search.vercel.app/api/ask";
+#endif
 
         public const string SheetOx = "ox,xo";
         public const string SheetOlla = "올라올라(꼬로록)";
 
+#if !AI_BYOK
         private static readonly HttpClient _http = CreateHttp();
 
         private static HttpClient CreateHttp()
@@ -75,6 +78,7 @@ namespace QuizHelper.Services
             client.DefaultRequestHeaders.UserAgent.ParseAdd("QuizHelper-Desktop-AI");
             return client;
         }
+#endif
 
         private static string AppFolder => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QuizHelper");
@@ -83,7 +87,7 @@ namespace QuizHelper.Services
         // 비밀번호는 이 윈도우 계정만 풀 수 있게 암호화해서 둔다 (DPAPI)
 
 #if AI_BYOK
-        // 내 키 판: '비밀번호' 자리에 사용자의 Claude API 키를 둔다. AI판과 같은 PC에 깔려도 섞이지 않게 파일을 따로 쓴다.
+        // 일반판(내 키): '비밀번호' 자리에 사용자의 Claude API 키를 둔다. AI판과 같은 PC에 깔려도 섞이지 않게 파일을 따로 쓴다.
         private static string SettingsPath => Path.Combine(AppFolder, "ai_byok_settings.json");
 #else
         private static string SettingsPath => Path.Combine(AppFolder, "ai_settings.json");
@@ -96,10 +100,10 @@ namespace QuizHelper.Services
         {
             public bool on { get; set; }
             public string pass { get; set; } = string.Empty;
-            public string jev { get; set; } = string.Empty; // 내 키 판: TypeSafe(Jev) 키 (선택)
+            public string jev { get; set; } = string.Empty; // 일반판(내 키): TypeSafe(Jev) 키 (선택)
         }
 
-        /// <summary>내 키 판에서 사용자가 넣은 TypeSafe(Jev) 키. 비어 있으면 Claude만 쓴다.</summary>
+        /// <summary>일반판에서 사용자가 넣은 TypeSafe(Jev) 키. 비어 있으면 Claude만 쓴다.</summary>
         public static string JevKey { get; private set; } = string.Empty;
 
         /// <summary>Jev 키가 거절돼 이번 실행 동안 Claude만 쓰는 중이면 true (화면이 안내한다)</summary>
@@ -175,6 +179,7 @@ namespace QuizHelper.Services
 #endif
         }
 
+#if !AI_BYOK
         private static async Task<AiReply> PostAsync(object body)
         {
             var reply = new AiReply();
@@ -221,9 +226,10 @@ namespace QuizHelper.Services
 
         private static double? Num(JsonElement root, string name) =>
             root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+#endif
 
 #if AI_BYOK
-        // 내 키 판: 우리 서버 대신 사용자의 키로 직접 부른다 (AiByokBackend).
+        // 일반판(내 키): 우리 서버 대신 사용자의 키로 직접 부른다 (AiByokBackend).
         // Claude 키만 있으면 Claude만, TypeSafe 키도 있으면 OX·보기 문제는 Jev가 먼저 답한다 (AI판과 같은 흐름).
 
         private static bool UseJev => JevKey.Length > 0 && !JevRejected;
