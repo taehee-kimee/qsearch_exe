@@ -52,6 +52,24 @@ if ([System.Text.Encoding]::Unicode.GetString($dllBytes).Contains("/api/ask")) {
     exit 1
 }
 
+# Since v2.1.0 the screen text is read with bundled PaddleOCR ONNX models. Without them the app
+# silently falls back to Windows OCR, so a package missing them must not ship.
+foreach ($f in @("det.onnx", "rec.onnx", "dict.txt", "hanja_rec.onnx", "hanja_dict.txt")) {
+    if (-not (Test-Path "$projectDir\publish\ocr_models\$f")) {
+        Write-Host "OCR model file missing from the build: ocr_models\$f - aborting." -ForegroundColor Red
+        exit 1
+    }
+}
+if (-not (Test-Path "$projectDir\publish\runtimes\win-x64\native\onnxruntime.dll")) {
+    Write-Host "onnxruntime.dll (win-x64) missing from the build - aborting." -ForegroundColor Red
+    exit 1
+}
+
+# The onnxruntime package also drops Android/iOS/Linux/macOS binaries and import libraries into
+# the publish folder (~150 MB). A Windows app never loads them - leave them out of the package.
+Get-ChildItem "$projectDir\publish\runtimes" -Directory | Where-Object { $_.Name -notlike "win-*" } | Remove-Item -Recurse -Force
+Get-ChildItem "$projectDir\publish\runtimes" -Recurse -Filter *.lib | Remove-Item -Force
+
 # 3. Create Package with Velopack
 Write-Host "3. Creating Velopack release package..." -ForegroundColor Yellow
 

@@ -14,12 +14,39 @@ namespace QuizHelper.Services
         private readonly Language _koreanLanguage;
         private readonly Language _englishLanguage;
 
+        // 시험용: ocr_models 폴더(det.onnx·rec.onnx·dict.txt)가 있으면 Windows OCR 대신 PaddleOCR로 읽는다.
+        // %APPDATA%\QuizHelper\ocr_engine.txt 에 "windows"라고 적으면 모델이 있어도 Windows OCR을 쓴다.
+        private PaddleOcrEngine? _paddle;
+        public string EngineName => _paddle != null ? "PaddleOCR" : "Windows OCR";
+
         public OcrService()
         {
             _koreanLanguage = new Language("ko");
             _englishLanguage = new Language("en");
 
             InitializeEngine();
+            TryInitializePaddle();
+        }
+
+        private void TryInitializePaddle()
+        {
+            try
+            {
+                string choiceFile = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QuizHelper", "ocr_engine.txt");
+                if (File.Exists(choiceFile) &&
+                    File.ReadAllText(choiceFile).Trim().StartsWith("win", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                string? folder = PaddleOcrEngine.FindModelFolder();
+                if (folder != null) _paddle = new PaddleOcrEngine(folder);
+            }
+            catch (Exception ex)
+            {
+                // 모델을 못 읽으면 조용히 Windows OCR로 돌아간다
+                System.Diagnostics.Debug.WriteLine($"[OCR] PaddleOCR 초기화 실패: {ex.Message}");
+                _paddle = null;
+            }
         }
 
         private void InitializeEngine()
@@ -47,6 +74,49 @@ namespace QuizHelper.Services
         }
 
         public async Task<string> RecognizeTextAsync(System.Drawing.Bitmap bitmap)
+        {
+            if (_paddle != null)
+            {
+                try
+                {
+                    // 색을 그대로 본다(확대·흑백 전처리 없이). 화면 스레드를 막지 않게 따로 돌린다.
+                    using var copy = new System.Drawing.Bitmap(bitmap);
+                    var paddleTask = Task.Run(() => _paddle.Recognize(copy));
+                    // 한국어 PaddleOCR은 한글과 섞인 한자를 빼먹는다("廣州의 독음은?" → "의 독음은?").
+                    // Windows OCR은 한자를 잘 읽으니 같이 돌려서, 한자가 보이는 화면만 Windows 결과를 쓴다.
+                    string windowsText = await RecognizeWithWindowsAsync(bitmap);
+                    string paddleText = await paddleTask;
+                    return LooksLikeHanjaQuestion(windowsText) ? windowsText : paddleText;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[OCR] PaddleOCR 실패, Windows OCR로 읽음: {ex.Message}");
+                }
+            }
+
+            return await RecognizeWithWindowsAsync(bitmap);
+        }
+
+        /// <summary>
+        /// Windows OCR 글자에 진짜 한자가 있는가. Windows OCR은 영문·테두리를 낯선 한자로 잘못 읽기도 해서
+        /// ("Mg" → "M黛") 한자 한 글자만으로는 믿지 않는다: 읽기 사전에 있는 한자가 2자 이상이거나,
+        /// 한자 문제임을 알리는 말(한자·독음·훈음·부수)과 함께 있을 때만.
+        /// </summary>
+        private static bool LooksLikeHanjaQuestion(string text)
+        {
+            int any = 0, known = 0;
+            foreach (char c in text)
+            {
+                if (c < 0x4E00 || c > 0x9FFF) continue;
+                any++;
+                string one = c.ToString();
+                if (OcrPostproc.HanjaToReading(one) != one) known++;
+            }
+            if (known >= 2) return true;
+            return any >= 1 && System.Text.RegularExpressions.Regex.IsMatch(text, "한자|독음|훈음|훈과 음|부수");
+        }
+
+        private async Task<string> RecognizeWithWindowsAsync(System.Drawing.Bitmap bitmap)
         {
             if (_ocrEngine == null)
                 return string.Empty;

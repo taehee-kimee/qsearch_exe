@@ -128,8 +128,7 @@ namespace QuizHelper
                 ? "족보에 없는 문제를 AI가 추정해요. 클릭: 끄기"
                 : AiKeyWord == "API 키" ? "클릭: AI 켜기 (내 Claude API 키 필요)" : "클릭: AI 켜기 (비밀번호 필요)";
 #if AI_BYOK
-            _aiToggle.ToolTip += (AiAskService.JevKey.Length > 0 ? "\nJev + Claude 사용 중" : "\nClaude만 사용 중 (Jev 키는 선택)")
-                + "\n오른쪽 클릭: API 키 바꾸기";
+            _aiToggle.ToolTip += "\n오른쪽 클릭: API 키 바꾸기";
 #endif
         }
 
@@ -140,12 +139,11 @@ namespace QuizHelper
         private void AiToggle_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             e.Handled = true;
-            var dialog = new AiPasswordWindow(AiAskService.Pass, AiAskService.JevKey) { Owner = this };
+            var dialog = new AiPasswordWindow(AiAskService.Pass) { Owner = this };
             if (dialog.ShowDialog() == true)
             {
                 AiCancel();
                 AiAskService.SaveSettings(true, dialog.Password);
-                AiAskService.SaveJevKey(dialog.JevKey);
                 UpdateAiToggle();
             }
         }
@@ -181,9 +179,6 @@ namespace QuizHelper
                 if (dialog.ShowDialog() == true)
                 {
                     AiAskService.SaveSettings(true, dialog.Password);
-#if AI_BYOK
-                    AiAskService.SaveJevKey(dialog.JevKey);
-#endif
                 }
             }
             UpdateAiToggle();
@@ -197,8 +192,7 @@ namespace QuizHelper
             _aiHeaderText.Text = view.Header;
             _aiQuestionText.Text = TruncateText(view.Question, 150);
             _aiQuestionText.Visibility = string.IsNullOrWhiteSpace(view.Question) ? Visibility.Collapsed : Visibility.Visible;
-            string jevNote = AiAskService.JevRejected ? "⚠️ Jev 키가 맞지 않아 Claude만 쓰고 있어요. (🤖 오른쪽 클릭 → 키 바꾸기)" : string.Empty;
-            string note = string.Join(Environment.NewLine, new[] { _aiContextNote, view.Note, jevNote }.Where(n => !string.IsNullOrWhiteSpace(n)));
+            string note = string.Join(Environment.NewLine, new[] { _aiContextNote, view.Note }.Where(n => !string.IsNullOrWhiteSpace(n)));
             _aiNoteText.Text = note;
             _aiNoteText.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -710,16 +704,10 @@ namespace QuizHelper.Windows
         public string Password { get; private set; } = string.Empty;
 
 #if AI_BYOK
-        private PasswordBox _jevBox = null!;
-
-        /// <summary>TypeSafe(Jev) 키. 비워 두면 Claude만 쓴다.</summary>
-        public string JevKey { get; private set; } = string.Empty;
-
         /// <summary>키를 바꿀 때: 지금 저장된 키를 채워서 연다 (가려진 채로)</summary>
-        public AiPasswordWindow(string currentKey, string currentJevKey) : this()
+        public AiPasswordWindow(string currentKey) : this()
         {
             _box.Password = currentKey ?? string.Empty;
-            _jevBox.Password = currentJevKey ?? string.Empty;
         }
 #endif
 
@@ -745,7 +733,7 @@ namespace QuizHelper.Windows
             var guide = new TextBlock
             {
 #if AI_BYOK
-                Text = "내 API 키를 붙여 넣으세요.\n키는 이 PC에만 암호화해 저장하고, 키를 만든 곳(Anthropic·TypeSafe) 말고는 어디로도 보내지 않아요. AI 요금은 키의 계정에서 나가요.",
+                Text = "내 API 키를 붙여 넣으세요.\n키는 이 PC에만 암호화해 저장하고, Anthropic 말고는 어디로도 보내지 않아요. AI 요금은 키의 계정에서 나가요.",
                 TextWrapping = TextWrapping.Wrap,
 #else
                 Text = "비밀번호를 입력하세요.",
@@ -777,34 +765,6 @@ namespace QuizHelper.Windows
             _box.KeyDown += (s, e) => { if (e.Key == Key.Enter) _ = SubmitAsync(); };
 #if AI_BYOK
             var keyLabel = new TextBlock { Text = "Claude API 키 (필수)", Foreground = Brushes.White, FontSize = 11, Margin = new Thickness(0, 0, 0, 4) };
-            var jevLabel = new TextBlock { Text = "Jev 키 (선택)", Foreground = Brushes.White, FontSize = 11, Margin = new Thickness(0, 12, 0, 2) };
-            var jevGuide = new TextBlock
-            {
-                Text = "TypeSafe 키를 넣으면 OX·보기 문제는 Jev가 먼저 답해요. 더 빠르고(약 0.3초) 거의 무료이고, 확신 %가 같이 나와요. 비워 두면 Claude만 써요.",
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)), FontSize = 11, Margin = new Thickness(0, 0, 0, 4)
-            };
-            var jevLink = new TextBlock
-            {
-                Text = "🔑 Jev 키 만들기: typesafe.ai", FontSize = 11, Cursor = Cursors.Hand,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xA7, 0xFF)), Margin = new Thickness(0, 0, 0, 6)
-            };
-            jevLink.MouseLeftButtonDown += (s, e) =>
-            {
-                e.Handled = true;
-                try
-                {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://typesafe.ai") { UseShellExecute = true });
-                }
-                catch { /* 브라우저를 못 열어도 무시 */ }
-            };
-            _jevBox = new PasswordBox
-            {
-                FontSize = 14, Padding = new Thickness(6, 4, 6, 4),
-                Background = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x2D)), Foreground = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)), CaretBrush = Brushes.White
-            };
-            _jevBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) _ = SubmitAsync(); };
 #endif
             _message = new TextBlock
             {
@@ -829,12 +789,6 @@ namespace QuizHelper.Windows
             stack.Children.Add(keyLabel);
 #endif
             stack.Children.Add(_box);
-#if AI_BYOK
-            stack.Children.Add(jevLabel);
-            stack.Children.Add(jevGuide);
-            stack.Children.Add(jevLink);
-            stack.Children.Add(_jevBox);
-#endif
             stack.Children.Add(_message);
             stack.Children.Add(buttons);
 
@@ -857,25 +811,6 @@ namespace QuizHelper.Windows
             _okButton.IsEnabled = false;
             _message.Text = "확인하는 중…";
             string error = await AiAskService.VerifyAsync(pass);
-#if AI_BYOK
-            // Claude 키가 맞으면 Jev 키(넣었을 때만)도 확인한다
-            string jev = _jevBox.Password.Trim();
-            if (error.Length == 0 && jev.Length > 0)
-            {
-                string jevError = await AiAskService.VerifyJevAsync(jev);
-                if (jevError.Length > 0)
-                {
-                    _message.Text = jevError == "bad-jev-key" ? "Jev 키가 맞지 않아요. 다시 확인하거나, 칸을 비우면 Claude만으로 쓸 수 있어요."
-                        : jevError.StartsWith("network") ? "TypeSafe 서버에 연결하지 못했어요. 인터넷을 확인해 주세요."
-                        : "Jev 키를 확인하지 못했어요. 잠시 뒤 다시 하거나 칸을 비워 주세요.";
-                    _okButton.IsEnabled = true;
-                    _jevBox.SelectAll();
-                    _jevBox.Focus();
-                    return;
-                }
-            }
-            JevKey = jev;
-#endif
             if (error.Length == 0)
             {
                 Password = pass;

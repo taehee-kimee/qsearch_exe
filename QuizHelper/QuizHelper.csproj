@@ -11,7 +11,7 @@
     <StartupObject>QuizHelper.Program</StartupObject>
     <!-- Single source of truth for the app version.
          scripts/build_release.ps1 reads this, and the UI badge shows it at runtime. -->
-    <Version>2.0.9</Version>
+    <Version>2.1.0</Version>
     <!-- AI판(그깽족보 AI)의 버전. scripts/build_release_ai.ps1 이 읽는다. -->
     <AiVersion>1.0.2</AiVersion>
   </PropertyGroup>
@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <!-- 일반판(v2.0.9부터): AI 추정이 들어 있다. 단, 우리 서버(/api/ask)를 쓰지 않고 사용자가 직접 넣은
-       자기 API 키(Claude 필수, Jev 선택)로 부른다 — 키를 넣지 않으면 AI는 꺼져 있고 예전 일반판과 똑같이 동작한다.
+       자기 Claude API 키로 부른다 — 키를 넣지 않으면 AI는 꺼져 있고 예전 일반판과 똑같이 동작한다.
        AI_EDITION = AI 화면·판단 규칙, AI_BYOK = 서버 대신 내 키로 직접 호출(Services/AiByokBackend.cs). -->
   <PropertyGroup Condition="'$(Edition)'!='AI'">
     <DefineConstants>$(DefineConstants);AI_EDITION;AI_BYOK</DefineConstants>
@@ -50,8 +50,16 @@
 
   <ItemGroup>
     <PackageReference Include="FuzzySharp" Version="2.0.2" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
     <PackageReference Include="System.Drawing.Common" Version="6.0.0" />
     <PackageReference Include="Velopack" Version="0.0.1005" />
+  </ItemGroup>
+
+  <!-- 화면 글자 인식(PaddleOCR ONNX 모델, Apache 2.0). 이 폴더가 없으면 앱은 Windows OCR로 돌아간다. -->
+  <ItemGroup>
+    <None Update="ocr_models\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
   <ItemGroup>

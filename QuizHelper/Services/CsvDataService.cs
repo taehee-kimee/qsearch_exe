@@ -782,7 +782,7 @@ namespace QuizHelper.Services
                 string normalizedQuestion = NormalizeText(entry.Question);
                 string normalizedAnswer = NormalizeText(entry.Answer);
 
-                var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices);
+                var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices, entry.Answer);
 
                 if (score.SkippedByPreFilter)
                 {
@@ -857,7 +857,7 @@ namespace QuizHelper.Services
                     string normalizedQuestion = NormalizeText(entry.Question);
                     string normalizedAnswer = NormalizeText(entry.Answer);
 
-                    var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices);
+                    var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices, entry.Answer);
 
                     if (score.SkippedByPreFilter)
                     {
@@ -1095,7 +1095,7 @@ namespace QuizHelper.Services
                 string normalizedQuestion = NormalizeText(entry.Question);
                 string normalizedAnswer = NormalizeText(entry.Answer);
 
-                var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices);
+                var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices, entry.Answer);
 
                 if (score.SkippedByPreFilter)
                 {
@@ -1165,7 +1165,7 @@ namespace QuizHelper.Services
                     string normalizedQuestion = NormalizeText(entry.Question);
                     string normalizedAnswer = NormalizeText(entry.Answer);
 
-                    var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices);
+                    var score = ScoreEntry(normalizedOcr, normalizedQuestion, normalizedAnswer, keywords, choices, entry.Answer);
 
                     if (score.SkippedByPreFilter)
                     {
@@ -1441,7 +1441,7 @@ namespace QuizHelper.Services
         /// </summary>
         private EntryScore ScoreEntry(
             string normalizedOcr, string normalizedQuestion, string normalizedAnswer,
-            List<string> keywords, List<string> choices)
+            List<string> keywords, List<string> choices, string? rawAnswer = null)
         {
             var result = new EntryScore();
 
@@ -1534,10 +1534,93 @@ namespace QuizHelper.Services
                                finalScore == fuzzyScore ? "Fuzzy" :
                                finalScore == choiceScore ? "Choice" : "Keyword";
 
+            // 핵심 글자 확인: 족보 질문의 영문·숫자 낱말("로마 숫자 X는…"의 X)이 화면에 없으면 다른 문제다.
+            // 한 글자만 다른 문제("로마 숫자 V는…")가 거의 만점으로 맞아 엉뚱한 답이 나오던 것을 막는다.
+            if (finalScore > KeyTokenMismatchCap && !HasAllKeyTokens(normalizedOcr, normalizedQuestion))
+            {
+                finalScore = KeyTokenMismatchCap;
+                matchType = "KeyTokenMiss";
+            }
+
+            // 보기 확인: 보기 4개가 다 읽혔는데 족보 답이 그중에 없으면, 질문 틀만 같은 다른 문제다
+            // ("협동조합의 특징으로 알맞은 것은?"에 "건선의 특징으로 알맞은 것은?"의 답이 나오던 것).
+            // 족보 질문이 화면에 글자 그대로 들어 있을 때(Contain)는 믿고 둔다.
+            if (finalScore > KeyTokenMismatchCap && containmentScore == 0 && rawAnswer != null &&
+                choices.Count >= 4 && !AnswerAmongChoices(rawAnswer, choices))
+            {
+                finalScore = KeyTokenMismatchCap;
+                matchType = "AnswerNotInChoices";
+            }
+
             result.Score = finalScore;
             result.MatchType = matchType;
             result.SkippedByPreFilter = false;
             return result;
+        }
+
+        private static bool AnswerAmongChoices(string rawAnswer, List<string> choices)
+        {
+            var keys = GetAnswerKeys(rawAnswer).Where(k => k.Length >= 2).ToList();
+            foreach (var choice in choices)
+            {
+                if (QuestionCollector.AnswersEquivalent(rawAnswer, choice, 80, 2)) return true;
+                // 마지막 보기 뒤에 화면 잡음이 붙어 읽힌 경우("660년 맛밤")
+                string compact = NormalizeText(choice).Replace(" ", "");
+                if (keys.Any(k => compact.Contains(k))) return true;
+                // 족보 답이 잘려 저장된 경우("내용을 알아이" ← "내용을 알아야 할 사람"): 보기 앞부분과 비교
+                if (keys.Any(k => k.Length >= 3 && compact.Length > k.Length &&
+                                  Fuzz.Ratio(ToJamo(k), ToJamo(compact.Substring(0, k.Length))) >= 80)) return true;
+            }
+            return false;
+        }
+
+        private const int KeyTokenMismatchCap = 60; // 통과 기준(80, 큰 차이 65)보다 낮게
+        private static readonly System.Text.RegularExpressions.Regex KeyTokenRegex =
+            new(@"[a-z0-9]+", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private string? _keyTokenOcrSource;
+        private HashSet<string> _keyTokenOcrSet = new();
+
+        /// <summary>OCR이 흔히 헷갈리는 글자를 한쪽으로 모은다 (두 글자 이상: O↔0, I·l↔1)</summary>
+        private static string FoldKeyToken(string token) =>
+            token.Length == 1
+                ? (token == "l" ? "i" : token) // 한 글자는 I·l만 같게 본다 — 숫자로 바꾸면 L이 보기 번호 "1."과 같아진다
+                : token.Replace('o', '0').Replace('i', '1').Replace('l', '1');
+
+        /// <summary>족보 질문의 영문·숫자 낱말이 모두 화면 글자에 있는가 (입력은 NormalizeText를 거친 소문자)</summary>
+        private bool HasAllKeyTokens(string normalizedOcr, string normalizedQuestion)
+        {
+            var questionTokens = KeyTokenRegex.Matches(normalizedQuestion);
+            if (questionTokens.Count == 0) return true;
+
+            if (!ReferenceEquals(_keyTokenOcrSource, normalizedOcr))
+            {
+                var set = new HashSet<string>();
+                foreach (System.Text.RegularExpressions.Match m in KeyTokenRegex.Matches(normalizedOcr))
+                    set.Add(FoldKeyToken(m.Value));
+                _keyTokenOcrSet = set;
+                _keyTokenOcrSource = normalizedOcr;
+            }
+
+            foreach (System.Text.RegularExpressions.Match m in questionTokens)
+            {
+                string token = FoldKeyToken(m.Value);
+                if (token.Trim('0').Length == 0) continue;      // "OO", "0000" 같은 빈칸 표시는 건너뜀
+                if (_keyTokenOcrSet.Contains(token)) continue;
+                // 숫자는 그대로 있어야 한다 ("100"과 "10"은 다른 문제). 영문이 섞인 긴 낱말만 한 글자 오독을 봐준다
+                if (token.Length >= 3 && !m.Value.All(char.IsDigit))
+                {
+                    // 긴 낱말은 한 글자 오독까지 봐준다
+                    bool close = false;
+                    foreach (var ocrToken in _keyTokenOcrSet)
+                    {
+                        if (Math.Abs(ocrToken.Length - token.Length) <= 1 &&
+                            Fuzz.Ratio(ocrToken, token) >= (token.Length >= 5 ? 75 : 65)) { close = true; break; }
+                    }
+                    if (close) continue;
+                }
+                return false;
+            }
+            return true;
         }
 
         /// <summary>

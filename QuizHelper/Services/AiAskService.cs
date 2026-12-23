@@ -100,26 +100,6 @@ namespace QuizHelper.Services
         {
             public bool on { get; set; }
             public string pass { get; set; } = string.Empty;
-            public string jev { get; set; } = string.Empty; // 일반판(내 키): TypeSafe(Jev) 키 (선택)
-        }
-
-        /// <summary>일반판에서 사용자가 넣은 TypeSafe(Jev) 키. 비어 있으면 Claude만 쓴다.</summary>
-        public static string JevKey { get; private set; } = string.Empty;
-
-        /// <summary>Jev 키가 거절돼 이번 실행 동안 Claude만 쓰는 중이면 true (화면이 안내한다)</summary>
-        public static bool JevRejected { get; private set; }
-
-        private static string Protect(string plain) => plain.Length == 0 ? string.Empty
-            : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), null, DataProtectionScope.CurrentUser));
-
-        private static string Unprotect(string enc) => string.IsNullOrEmpty(enc) ? string.Empty
-            : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(enc), null, DataProtectionScope.CurrentUser));
-
-        public static void SaveJevKey(string jevKey)
-        {
-            JevKey = (jevKey ?? string.Empty).Trim();
-            JevRejected = false;
-            SaveSettings(On, Pass);
         }
 
         public static void LoadSettings()
@@ -132,7 +112,6 @@ namespace QuizHelper.Services
                 byte[] plain = ProtectedData.Unprotect(Convert.FromBase64String(file.pass), null, DataProtectionScope.CurrentUser);
                 Pass = Encoding.UTF8.GetString(plain);
                 On = file.on && Pass.Length > 0;
-                try { JevKey = Unprotect(file.jev); } catch { JevKey = string.Empty; }
             }
             catch
             {
@@ -150,7 +129,7 @@ namespace QuizHelper.Services
                 Directory.CreateDirectory(AppFolder);
                 string enc = Pass.Length == 0 ? string.Empty
                     : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(Pass), null, DataProtectionScope.CurrentUser));
-                File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new SettingsFile { on = On, pass = enc, jev = Protect(JevKey) }), new UTF8Encoding(false));
+                File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new SettingsFile { on = On, pass = enc }), new UTF8Encoding(false));
             }
             catch { /* 저장 실패: 이번 실행 동안만 유지 */ }
         }
@@ -230,11 +209,7 @@ namespace QuizHelper.Services
 
 #if AI_BYOK
         // 일반판(내 키): 우리 서버 대신 사용자의 키로 직접 부른다 (AiByokBackend).
-        // Claude 키만 있으면 Claude만, TypeSafe 키도 있으면 OX·보기 문제는 Jev가 먼저 답한다 (AI판과 같은 흐름).
-
-        private static bool UseJev => JevKey.Length > 0 && !JevRejected;
-
-        public static Task<string> VerifyJevAsync(string jevKey) => AiByokBackend.VerifyJevAsync(jevKey);
+        // Claude만 쓴다 (Jev/TypeSafe 연결은 뺐다 — Claude만 쓰는 쪽이 더 빠르고 정확했다).
 
         /// <summary>API 키만 확인. 맞으면 빈 문자열, 틀리면 오류 코드.</summary>
         public static Task<string> VerifyAsync(string key) => AiByokBackend.VerifyAsync(key);
@@ -242,30 +217,13 @@ namespace QuizHelper.Services
         public static Task<AiReply> AskTextAsync(string sheet, AiQuestion q, bool second = false)
         {
             _lastWarm = DateTime.UtcNow;
-            bool choiceLike = sheet == SheetOx || q.Choices.Count >= 2;
-            if (second || !UseJev || !choiceLike) return AiByokBackend.AskTextAsync(Pass, sheet, q);
-            return JevThenClaudeAsync(sheet, q);
+            return AiByokBackend.AskTextAsync(Pass, sheet, q);
         }
 
-        /// <summary>Jev에게 먼저 묻고, Jev가 실패하면(키 거절·연결 문제) 그 문제는 Claude가 답한다</summary>
-        private static async Task<AiReply> JevThenClaudeAsync(string sheet, AiQuestion q)
-        {
-            var reply = await AiByokBackend.AskJevTextAsync(JevKey, sheet, q).ConfigureAwait(false);
-            if (reply.Success || reply.Error == "too-short") return reply;
-            if (reply.Error == "bad-jev-key") JevRejected = true;
-            return await AiByokBackend.AskTextAsync(Pass, sheet, q).ConfigureAwait(false);
-        }
-
-        /// <param name="jev">Jev 키가 없으면 바로 실패를 돌려준다 → 화면이 Claude 사진으로 넘어간다</param>
+        /// <param name="jev">일반판은 Jev를 쓰지 않는다: true면 바로 실패를 돌려줘 화면이 Claude 사진으로 넘어간다</param>
         public static async Task<AiReply> AskImageAsync(string sheet, byte[] jpeg, bool jev)
         {
-            if (jev)
-            {
-                if (!UseJev) return new AiReply { HttpOk = true, Ok = false, Error = "jev-unavailable" };
-                var reply = await AiByokBackend.AskJevImageAsync(JevKey, sheet, jpeg).ConfigureAwait(false);
-                if (reply.Error == "bad-jev-key") JevRejected = true;
-                return reply;
-            }
+            if (jev) return new AiReply { HttpOk = true, Ok = false, Error = "jev-unavailable" };
             _lastWarm = DateTime.UtcNow;
             return await AiByokBackend.AskImageAsync(Pass, sheet, jpeg).ConfigureAwait(false);
         }

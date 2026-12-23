@@ -70,6 +70,8 @@ namespace QuizHelper
             VersionBadge.Text = GetVersionLabel();
 
             _ocrService = new OcrService();
+            // 시험용 PaddleOCR 엔진으로 읽는 중이면 버전 옆에 표시
+            if (_ocrService.EngineName != "Windows OCR") VersionBadge.Text += " · " + _ocrService.EngineName;
             _csvDataService = new CsvDataService();
             _windowCaptureService = new WindowCaptureService();
             _questionCollector = new QuestionCollector(_csvDataService);

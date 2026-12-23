@@ -1,0 +1,14 @@
+PaddleOCR PP-OCRv5 Mobile OCR model assets
+
+Original models: PaddlePaddle / PaddleOCR contributors, Apache License 2.0.
+https://github.com/PaddlePaddle/PaddleOCR
+https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec
+
+ONNX detection conversion: nakamura196/ppocrv5-mobile-web-onnx.
+ONNX Korean recognition conversion and dictionary: monkt/paddleocr-onnx.
+These conversions are distributed under the Apache License 2.0.
+
+hanja_rec.onnx is the FP32 ONNX conversion of the bundled PaddleOCR
+chinese_cht_PP-OCRv3_rec_infer recognizer. hanja_dict.txt is its matching
+PaddleOCR chinese_cht_dict.txt dictionary. Both use the same Apache License 2.0.
+QuizHelper's preprocessing and CTC decoding code (Services/PaddleOcrEngine.cs) are its own.

@@ -27,3 +27,6 @@ match_log.txt
 
 # Rider
 .idea/
+
+# Local test builds
+test-build*/
