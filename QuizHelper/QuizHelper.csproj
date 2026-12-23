@@ -13,7 +13,7 @@
          scripts/build_release.ps1 reads this, and the UI badge shows it at runtime. -->
     <Version>2.1.0</Version>
     <!-- AI판(그깽족보 AI)의 버전. scripts/build_release_ai.ps1 이 읽는다. -->
-    <AiVersion>1.0.2</AiVersion>
+    <AiVersion>1.1.0</AiVersion>
   </PropertyGroup>
 
   <!-- AI판(비밀번호판): dotnet publish -p:Edition=AI
