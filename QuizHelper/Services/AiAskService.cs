@@ -236,20 +236,22 @@ namespace QuizHelper.Services
             return reply.Error.Length > 0 ? reply.Error : "failed";
         }
 
-        /// <param name="second">true면 Jev가 자신 없던 문제를 Claude에게 다시 묻는다</param>
+        /// <summary>
+        /// v1.1.1부터 Jev를 쓰지 않는다: OX·보기 문제는 서버의 Claude 경로(second: "claude")로 바로 묻는다.
+        /// (이 표시가 없으면 서버가 Jev에게 먼저 묻는다. 주관식은 원래 Claude가 답한다.)
+        /// </summary>
         public static Task<AiReply> AskTextAsync(string sheet, AiQuestion q, bool second = false)
         {
-            if (second)
+            if (second || sheet == SheetOx || q.Choices.Count >= 2)
                 return PostAsync(new { sheet, question = q.Question, choices = q.Choices, pass = Pass, second = "claude" });
             return PostAsync(new { sheet, question = q.Question, choices = q.Choices, pass = Pass });
         }
 
-        /// <param name="jev">true면 Jev가 사진을 보고 보기 번호(O/X)만 고른다 (빠름). 아니면 Claude가 문제까지 읽는다.</param>
+        /// <param name="jev">Jev는 쓰지 않는다: true면 바로 실패를 돌려줘 화면이 Claude 사진으로 넘어간다</param>
         public static Task<AiReply> AskImageAsync(string sheet, byte[] jpeg, bool jev)
         {
+            if (jev) return Task.FromResult(new AiReply { HttpOk = true, Ok = false, Error = "jev-unavailable" });
             string image = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
-            if (jev)
-                return PostAsync(new { sheet, image, pass = Pass, engine = "jev" });
             return PostAsync(new { sheet, image, pass = Pass });
         }
 #endif
@@ -514,7 +516,9 @@ namespace QuizHelper.Services
         {
             lock (_cacheLock)
             {
-                return Cache().TryGetValue(CacheKey(sheet, q), out var view) ? view : null;
+                if (!Cache().TryGetValue(CacheKey(sheet, q), out var view)) return null;
+                // 예전에 Jev가 답해 저장된 것은 쓰지 않는다 (Jev를 뺐으므로 Claude에게 다시 묻는다)
+                return view.Rows.Any(r => r.Label.Contains("Jev")) ? null : view;
             }
         }
 
